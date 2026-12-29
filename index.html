@@ -1,0 +1,208 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+<title>FeroHaritalar</title>
+<meta name="description" content="Motorla paket dağıtımı için ara sokaklardan en kısa yolu bulan harita.">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="FeroHaritalar">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="ikon-192.png">
+<link rel="apple-touch-icon" href="ikon-180.png">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/maplibre-gl/4.7.1/maplibre-gl.css">
+<style>
+:root{
+  --zemin:#fff; --yazi:#000; --soluk:#5d5d63; --ince:#e3e3e8; --alan:#f0f0f3; --ana:#000; --ana-yazi:#fff;
+  --tabela:#123f8c; --tabela-cadde:#a81c26; --tamam:#17803f; --uyari:#8a4b00; --panel:0px;
+  --ust:env(safe-area-inset-top,0px); --alt:env(safe-area-inset-bottom,0px);
+}
+:root[data-tema=koyu]{
+  --zemin:#000; --yazi:#fff; --soluk:#a2a2a9; --ince:#2c2c30; --alan:#1c1c1f; --ana:#fff; --ana-yazi:#000; --tamam:#22964d; --uyari:#ffb35c;
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;overflow:hidden;background:var(--zemin);color:var(--yazi);
+  font:400 17px/1.35 -apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",Roboto,sans-serif;-webkit-text-size-adjust:100%;overscroll-behavior:none}
+button,input,select{font:inherit;color:inherit}
+button{border:0;background:none;padding:0;cursor:pointer;touch-action:manipulation}
+button:focus-visible,input:focus-visible,a:focus-visible{outline:3px solid #2f7bff;outline-offset:2px}
+button:active{opacity:.6}
+[hidden]{display:none!important}
+svg{display:block;fill:none;stroke:currentColor;stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round}
+#harita{position:fixed;inset:0;background:var(--alan)}
+.maplibregl-ctrl-bottom-left{bottom:var(--panel)!important}
+.maplibregl-ctrl-attrib{font-size:11px}
+
+/* üst kısım */
+#ust{position:fixed;z-index:5;top:calc(var(--ust) + 10px);left:10px;right:10px;max-width:520px;margin:auto;pointer-events:none}
+#ust>*{pointer-events:auto}
+#aramaKutu{display:flex;align-items:center;height:56px;background:var(--zemin);border-radius:16px;box-shadow:0 2px 14px rgba(0,0,0,.22)}
+#aramaKutu input{flex:1;min-width:0;height:100%;border:0;background:none;padding:0 4px 0 18px;font-size:18px;outline:0}
+#aramaKutu input::placeholder{color:var(--soluk)}
+.ikonlu{width:52px;height:56px;display:grid;place-items:center;flex:none}
+#mik{color:var(--ana-yazi)}
+#mik span{display:grid;place-items:center;width:44px;height:44px;border-radius:12px;background:var(--ana)}
+#sonuclar{margin-top:8px;background:var(--zemin);border-radius:16px;box-shadow:0 2px 14px rgba(0,0,0,.22);overflow:auto;max-height:52dvh}
+#sonuclar p{margin:0;padding:12px 18px;font-weight:600;border-bottom:1px solid var(--ince)}
+#sonuclar button{display:grid;grid-template-columns:1fr auto;gap:0 12px;width:100%;text-align:left;padding:13px 18px;min-height:60px;align-items:center}
+#sonuclar button+button{border-top:1px solid var(--ince)}
+#sonuclar b{font-weight:600}
+#sonuclar small{grid-column:1;color:var(--soluk);font-size:14px}
+#sonuclar i{grid-row:1/3;grid-column:2;font-style:normal;color:var(--soluk);font-size:15px;white-space:nowrap}
+
+/* sokak tabelası: yolculukta sıradaki dönüş */
+#tabela{background:var(--tabela);color:#fff;border-radius:14px;padding:18px 20px;display:grid;grid-template-columns:64px 1fr;gap:2px 16px;align-items:center;
+  box-shadow:0 3px 18px rgba(0,0,0,.32),inset 0 0 0 5px var(--tabela),inset 0 0 0 7px #fff}
+#tabela.cadde{--tabela:var(--tabela-cadde)}
+#tabela svg{width:64px;height:64px;grid-row:1/3;stroke-width:3.4}
+#tMesafe{font-size:38px;font-weight:700;line-height:1;font-variant-numeric:tabular-nums}
+#tSokak{font-size:21px;font-weight:600;line-height:1.15;overflow-wrap:anywhere}
+#tSonra{grid-column:1/-1;border-top:1px solid rgba(255,255,255,.45);margin-top:10px;padding-top:8px;font-size:16px}
+#durum{display:table;margin:8px auto 0;padding:7px 14px;border-radius:12px;background:var(--zemin);box-shadow:0 1px 8px rgba(0,0,0,.2);font-size:14px}
+
+/* haritanın yanındaki düğmeler */
+#yan{position:fixed;z-index:4;right:10px;bottom:calc(var(--panel) + 12px);display:grid;gap:10px}
+#yan button{width:52px;height:52px;border-radius:14px;background:var(--zemin);box-shadow:0 2px 10px rgba(0,0,0,.24);display:grid;place-items:center}
+#yan button[aria-pressed=true]{color:#2f7bff}
+
+/* alt panel */
+#panel{position:fixed;z-index:6;left:0;right:0;bottom:0;max-width:540px;margin:auto;background:var(--zemin);border-radius:20px 20px 0 0;box-shadow:0 -2px 18px rgba(0,0,0,.2);padding:16px 16px calc(var(--alt) + 14px)}
+#ozet{display:flex;align-items:baseline;gap:12px;margin:0 2px 10px}
+#ozet strong{font-size:26px;font-weight:700;font-variant-numeric:tabular-nums}
+#ozet span{color:var(--soluk)}
+#ipucu{margin:0 2px 12px;color:var(--soluk)}
+#ipucu b{color:var(--yazi);font-weight:600}
+#liste{list-style:none;margin:0 -16px 12px;padding:0;max-height:34dvh;overflow:auto;-webkit-overflow-scrolling:touch}
+#liste li{display:grid;grid-template-columns:34px 1fr 48px;gap:0 12px;align-items:center;padding:9px 6px 9px 16px;border-top:1px solid var(--ince)}
+#liste .ac{display:contents;text-align:left}
+.no{width:32px;height:32px;border-radius:9px;display:grid;place-items:center;background:var(--alan);font-weight:700;font-variant-numeric:tabular-nums}
+li.simdi .no{background:var(--tabela);color:#fff}
+#liste .ad{text-align:left;min-width:0}
+#liste .ad b{display:block;font-weight:600;overflow-wrap:anywhere}
+#liste .ad small{display:block;color:var(--soluk);font-size:14px}
+#liste .ad em{display:block;font-style:normal;color:var(--uyari);font-size:14px}
+#liste .sil{width:48px;height:48px;display:grid;place-items:center;color:var(--soluk)}
+#liste .once{grid-column:2/4;justify-self:start;margin:8px 0 4px;padding:9px 14px;border-radius:10px;background:var(--alan);font-weight:600;font-size:15px}
+.buyuk{display:flex;align-items:center;justify-content:center;width:100%;min-height:58px;border-radius:16px;font-size:19px;font-weight:700;background:var(--ana);color:var(--ana-yazi)}
+.buyuk.tamam{background:var(--tamam);color:#fff}
+.ikinci{background:var(--alan);color:var(--yazi)}
+#hedef{margin:0 2px 12px;display:grid;grid-template-columns:1fr auto;gap:0 14px;align-items:center}
+#hedef b{font-size:20px;line-height:1.2;overflow-wrap:anywhere}
+#hedef small{color:var(--soluk);font-size:15px;grid-column:1}
+#hedef div{grid-column:2;grid-row:1/3;text-align:right;font-variant-numeric:tabular-nums}
+#hedef div strong{display:block;font-size:24px;line-height:1.1}
+.sira{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin-top:8px}
+.sira button{min-height:50px;border-radius:14px;background:var(--alan);font-weight:600;font-size:16px}
+
+/* işaretler */
+.ben{width:46px;height:46px}
+.ben svg{width:46px;height:46px;stroke:none;filter:drop-shadow(0 1px 3px rgba(0,0,0,.5))}
+.igne{width:36px;height:44px;cursor:grab}
+.igne div{width:36px;height:36px;border-radius:10px;background:#000;color:#fff;border:2.5px solid #fff;display:grid;place-items:center;font-weight:700;font-size:17px;box-shadow:0 2px 6px rgba(0,0,0,.45)}
+.igne::after{content:"";display:block;width:0;height:0;margin:-1px auto 0;border:7px solid transparent;border-top:9px solid #fff;border-bottom:0}
+.igne.simdi div{background:var(--tabela-cadde,#a81c26)}
+
+/* dinleme ve ayarlar */
+#dinle{position:fixed;z-index:20;inset:0;background:var(--zemin);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:26px;padding:30px;text-align:center}
+#dinle p{margin:0;font-size:27px;font-weight:600;line-height:1.25;max-width:22em;min-height:2.5em}
+#dinle small{color:var(--soluk);font-size:17px;max-width:24em}
+#dalga{width:112px;height:112px;border-radius:32px;background:var(--ana);color:var(--ana-yazi);display:grid;place-items:center}
+#dalga svg{width:52px;height:52px}
+@media (prefers-reduced-motion:no-preference){#dalga{animation:nabiz 1.4s ease-in-out infinite}@keyframes nabiz{50%{transform:scale(1.09)}}}
+dialog{border:0;padding:0;width:100%;max-width:540px;max-height:88dvh;margin:auto auto 0;border-radius:20px 20px 0 0;background:var(--zemin);color:var(--yazi);overflow:auto}
+dialog::backdrop{background:rgba(0,0,0,.5)}
+.ayar{padding:20px 18px calc(var(--alt) + 20px)}
+.ayar header{display:flex;justify-content:space-between;align-items:center;margin-bottom:8px}
+.ayar h2{margin:0;font-size:24px}
+.ayar header button{font-weight:600;padding:10px 4px}
+.ayar section{padding:16px 0;border-top:1px solid var(--ince)}
+.ayar h3{margin:0 0 8px;font-size:17px;font-weight:600}
+.ayar p{margin:8px 0 0;color:var(--soluk);font-size:15px}
+.secim{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;background:var(--alan);border-radius:12px;padding:3px}
+.secim button{min-height:42px;border-radius:9px;font-size:15px;font-weight:600}
+.secim button[aria-pressed=true]{background:var(--ana);color:var(--ana-yazi)}
+.anahtar{display:flex;justify-content:space-between;align-items:center;gap:16px;min-height:44px;font-weight:600}
+.anahtar input{appearance:none;-webkit-appearance:none;flex:none;width:54px;height:32px;margin:0;border-radius:16px;background:var(--ince);position:relative;transition:background .18s}
+.anahtar input::after{content:"";position:absolute;width:28px;height:28px;border-radius:14px;background:#fff;top:2px;left:2px;transition:left .18s;box-shadow:0 1px 3px rgba(0,0,0,.35)}
+.anahtar input:checked{background:var(--tamam)}
+.anahtar input:checked::after{left:24px}
+.ayar input[type=text]{width:100%;height:48px;border-radius:12px;border:1px solid var(--ince);background:var(--alan);padding:0 14px;font-size:16px}
+.ayar .buyuk{min-height:50px;font-size:16px;margin-top:10px}
+#bildirim{position:fixed;z-index:30;left:14px;right:14px;max-width:500px;margin:auto;bottom:calc(var(--panel) + 14px);background:var(--yazi);color:var(--zemin);border-radius:14px;padding:14px 18px;display:flex;align-items:center;justify-content:space-between;gap:14px;box-shadow:0 4px 20px rgba(0,0,0,.3)}
+#bildirim button{font-weight:700;text-decoration:underline;padding:6px;white-space:nowrap}
+@media (orientation:landscape) and (max-height:520px){
+  #panel{left:10px;right:auto;width:360px;margin:0;border-radius:20px 20px 0 0;max-height:62dvh;overflow:auto}
+  #ust{left:10px;right:auto;width:360px;margin:0}
+  #yan{bottom:12px} .maplibregl-ctrl-bottom-left{bottom:0!important;left:380px!important}
+  #bildirim{left:auto;right:80px;width:360px;bottom:14px}
+}
+</style>
+</head>
+<body>
+<div id="harita"></div>
+
+<div id="ust">
+  <form id="aramaKutu" autocomplete="off">
+    <input id="metin" type="text" inputmode="text" enterkeyhint="search" placeholder="Adres yaz veya söyle" aria-label="Adres" autocorrect="off" spellcheck="false">
+    <button type="button" id="temizle" class="ikonlu" aria-label="Yazıyı sil" hidden><svg width="22" height="22" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+    <button type="button" id="mik" class="ikonlu" aria-label="Sesle adres ekle"><span><svg width="24" height="24" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0014 0M12 18v3"/></svg></span></button>
+  </form>
+  <div id="tabela" role="status" hidden><svg viewBox="0 0 48 48" id="tOk"></svg><div id="tMesafe"></div><div id="tSokak"></div><div id="tSonra" hidden></div></div>
+  <div id="sonuclar" hidden></div>
+  <div id="durum" role="status" hidden></div>
+</div>
+
+<div id="yan">
+  <button id="ayarAc" aria-label="Ayarlar"><svg width="26" height="26" viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2.2"/><circle cx="9" cy="17" r="2.2"/></svg></button>
+  <button id="hepsi" aria-label="Bütün rotayı göster" hidden><svg width="26" height="26" viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
+  <button id="ortala" aria-label="Konumuma git" aria-pressed="true"><svg width="26" height="26" viewBox="0 0 24 24"><path d="M20.5 3.5L3.5 10.6l7 2.9 2.9 7z"/></svg></button>
+</div>
+
+<main id="panel"></main>
+
+<div id="dinle" hidden>
+  <div id="dalga"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0014 0M12 18v3"/></svg></div>
+  <p id="duyulan" aria-live="polite"></p>
+  <small>“Adres ekle, Lale Sokak 12. Adres ekle, Gül Sokak 5” diyerek birden fazla adres verebilirsin.</small>
+  <button class="buyuk ikinci" id="dinleKapat" style="max-width:260px">Vazgeç</button>
+</div>
+
+<dialog id="ayarlar"><div class="ayar">
+  <header><h2>Ayarlar</h2><button id="ayarKapat">Bitti</button></header>
+  <section><h3>Yol seçimi</h3>
+    <div class="secim" data-ayar="mod"><button data-d="kisa">En kısa</button><button data-d="ara">Ara sokak</button><button data-d="hizli">En hızlı</button></div>
+    <p id="modAciklama"></p>
+    <label class="anahtar" style="margin-top:10px">E-5 ve otoyola girme<input type="checkbox" data-ayar="otoyolsuz"></label>
+  </section>
+  <section><h3>Paket sırası</h3>
+    <div class="secim" data-ayar="sira"><button data-d="yakin">Önce en yakın</button><button data-d="toplam">Toplam yol en kısa</button></div>
+  </section>
+  <section><label class="anahtar">Dönüşleri sesli söyle<input type="checkbox" data-ayar="ses"></label></section>
+  <section><h3>Görünüm</h3>
+    <div class="secim" data-ayar="tema"><button data-d="oto">Otomatik</button><button data-d="acik">Açık</button><button data-d="koyu">Koyu</button></div>
+  </section>
+  <section><h3>Dükkan</h3>
+    <button class="buyuk ikinci" id="dukkanKur">Şu an bulunduğum yeri dükkan yap</button>
+    <p id="dukkanBilgi"></p>
+  </section>
+  <section><h3>Sokak haritası</h3>
+    <button class="buyuk ikinci" id="indir">Çevremdeki 5 km’yi telefona indir</button>
+    <p id="indirBilgi"></p>
+  </section>
+  <section><h3>Kapı numarası anahtarı</h3>
+    <input type="text" id="tomtom" placeholder="TomTom API anahtarı" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="TomTom API anahtarı">
+    <p>İsteğe bağlı. Ücretsiz haritada kapı numaralarının çoğu yok. developer.tomtom.com adresinden alacağın anahtar, kapı numaralarını TomTom’a sorar. Anahtar sadece bu telefonda durur.</p>
+  </section>
+  <section><button class="buyuk ikinci" id="kayitSil">Düzelttiğim adresleri unut</button><p id="kayitBilgi"></p></section>
+</div></dialog>
+
+<div id="bildirim" role="alert" hidden><span></span><button hidden></button></div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/maplibre-gl/4.7.1/maplibre-gl.js"></script>
+<script src="uygulama.js"></script>
+</body>
+</html>
