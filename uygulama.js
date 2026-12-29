@@ -28,10 +28,11 @@ isci.onmessage = ({ data: m }) => {
   if (m.olay === 'indirme') durumYaz(`Ara sokaklar indiriliyor ${m.biten}/${m.toplam}`);
   if (m.olay === 'indirmeBitti') {
     durumYaz(m.hata ? 'Bazı sokaklar indirilemedi, tekrar denenecek' : '', 5000);
-    indirBilgisi(); clearTimeout(yenidenDene);
+    clearTimeout(yenidenDene);
     if (duraklar.length && (!plan || plan.kaynak !== 'motor')) { if (m.biten) planla(); else yenidenDene = setTimeout(planla, 30000); }
   }
 };
+isci.addEventListener('message', ({ data: m }) => { if (m.olay === 'paket') paketOlay(m); });
 isci.onerror = () => bildir('Rota motoru açılamadı. rota-motoru.js dosyasının GitHub’a yüklendiğinden emin ol.');
 
 /* ---------- küçük ekran işleri ---------- */
@@ -187,7 +188,7 @@ async function planla({ yeniYol, sessiz } = {}) {
   if (!s) {                                                  // hiç yol yoksa: kuş uçuşu çizgi
     kaynakAdi = 'cizgi'; const sira = kusSirala(nokta, l, o.ilk); let y = nokta;
     s = { sira, ayak: sira.map(i => { const d = l[i], u = mesafe(y.lat, y.lon, d.lat, d.lon), a = { nokta: [[y.lon, y.lat], [d.lon, d.lat]], adim: [{ i: 0, tip: 'basla', ad: '' }, { i: 1, tip: 'varis', ad: '' }], uzunluk: u, sure: u / 5 }; y = d; return a; }) };
-    durumYaz('Sokaklar henüz yok. Şimdilik adrese düz çizgi gösteriliyor.');
+    durumYaz(navigator.onLine ? 'Sokaklar henüz yok. Şimdilik adrese düz çizgi gösteriliyor.' : 'İnternet yok ve bu bölge telefona indirilmemiş. Düz çizgi gösteriliyor.');
   }
   plan = { bas, kaynak: kaynakAdi, sira: s.sira.map(i => l[i].id), ayak: s.ayak };
   for (const a of plan.ayak) { a.kum = [0]; for (let i = 1; i < a.nokta.length; i++) a.kum.push(a.kum[i - 1] + mesafe(a.nokta[i - 1][1], a.nokta[i - 1][0], a.nokta[i][1], a.nokta[i][0])); }
@@ -227,13 +228,15 @@ let ekranKilidi = null;
 async function ekraniAcikTut() { try { ekranKilidi = await navigator.wakeLock.request('screen'); } catch {} }
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { if (gidiyor) ekraniAcikTut(); gpsBaslat(); } });
 
+const KARSILAMA = 'Hayal Pide iyi yolculuklar diler.';
 async function yolaCik() {
   if (!duraklar.length) return;
-  soyle(konum ? 'Yola çıkıyoruz.' : 'Konumun bekleniyor.');
+  if (!konum) soyle('Konumun bekleniyor.', true);
+  else if ('speechSynthesis' in window) { const u = new SpeechSynthesisUtterance(' '); u.volume = 0; speechSynthesis.speak(u); } // iPhone sesi ancak dokununca açar
   if (!konum) { durumYaz('Konumun bekleniyor. Konum izni verdiğinden emin ol.'); return; }
   gidiyor = true; varildi = false; takipAyarla(true); ekraniAcikTut();
   await planla(); const h = hedef(), a = plan && plan.ayak[0]; if (!h) return;
-  soyle(`İlk paket ${h.ad}. ${mSoyle(a.uzunluk)}.`); benCiz();
+  soyle(`${KARSILAMA} İlk paket ${h.ad}. ${mSoyle(a.uzunluk)}.`, true); bildir(KARSILAMA); benCiz();
 }
 function yolculukBitir() {
   gidiyor = false; varildi = false; ilkId = null; if (ekranKilidi) { ekranKilidi.release().catch(() => {}); ekranKilidi = null; }
@@ -241,9 +244,9 @@ function yolculukBitir() {
   panelCiz(); ciz();
 }
 async function teslimEt() {
-  const h = hedef(); if (!h) return; const eski = duraklar.slice(), gidiyordu = gidiyor;
+  const h = hedef(); if (!h) return; const ogrendi = kapiyiOgren(h), eski = duraklar.slice(), gidiyordu = gidiyor;
   duraklar = duraklar.filter(d => d.id !== h.id); if (ilkId === h.id) ilkId = null; kaydet();
-  bildir((h.dukkan ? 'Dükkana varıldı: ' : 'Teslim edildi: ') + h.ad, 'Geri al', () => { duraklar = eski; kaydet(); if (gidiyordu) gidiyor = true; planla(); });
+  bildir((h.dukkan ? 'Dükkana varıldı: ' : 'Teslim edildi: ') + h.ad + (ogrendi ? '. Kapının yeri kaydedildi.' : ''), 'Geri al', () => { duraklar = eski; kaydet(); if (gidiyordu) gidiyor = true; planla(); });
   if (!duraklar.length) { soyle(h.dukkan ? 'Dükkana geldin.' : 'Bütün paketler teslim edildi.'); plan = null; yolculukBitir(); return; }
   await planla(); const s = hedef(); if (s && plan.ayak[0]) { soyle(`Sıradaki ${s.ad}. ${mSoyle(plan.ayak[0].uzunluk)}.`); if (gidiyor) { takipAyarla(true); benCiz(); } }
 }
@@ -309,7 +312,7 @@ const NOT = { sokak: 'Kapı numarası haritada yok, iğne sokağın ortasında',
 function panelCiz() {
   const p = $('#panel'), h = hedef(); $('#hepsi').hidden = !duraklar.length; const c = [];
   if (!duraklar.length) {
-    c.push(el('p', { id: 'ipucu' }, 'Mikrofona bas ve ', el('b', { textContent: '“Adres ekle, Lale Sokak 12”' }), ' de. İstersen yukarıya yaz ya da haritaya uzun bas.'));
+    c.push(el('p', { id: 'ipucu' }, 'Mikrofona bas ve ', el('b', { textContent: '“Adres ekle, Lale Sokak 12”' }), ' de. İstersen yukarıya yaz ya da haritaya uzun basıp bina numarasını gir.'));
     c.push(el('button', { className: 'buyuk', textContent: 'Sesle adres ekle', onclick: dinle }));
     if (ayar.dukkan) c.push(el('div', { className: 'sira', style: 'grid-template-columns:1fr' }, el('button', { textContent: 'Dükkana dön', onclick: dukkanaDon })));
   } else if (gidiyor && h) {
@@ -317,7 +320,7 @@ function panelCiz() {
     c.push(el('div', { id: 'hedef' }, el('b', { textContent: h.ad }), el('small', { textContent: [duraklar.length > 1 ? `${duraklar.length - 1} paket daha var` : 'Son paket', h.alt].filter(Boolean).join(', ') }),
       el('div', {}, el('strong', { id: 'kalanM', textContent: mYaz(a.uzunluk) }), el('span', { id: 'kalanD', textContent: dkYaz(a.sure) }))));
     if (NOT[h.kesin]) c.push(el('p', { id: 'ipucu', textContent: NOT[h.kesin] + '.' }));
-    c.push(el('button', { className: 'buyuk tamam', textContent: h.dukkan ? 'Dükkandayım' : 'Teslim edildi', onclick: teslimEt }));
+    c.push(el('button', { className: 'buyuk tamam', textContent: h.dukkan ? 'Dükkandayım' : 'Teslim ettim', onclick: teslimEt }));
     c.push(el('div', { className: 'sira' }, el('button', { textContent: 'Adres ekle', onclick: dinle }), el('button', { textContent: 'Tekrar söyle', onclick: () => soyle(sonSoz, true) }), el('button', { textContent: 'Bitir', onclick: yolculukBitir })));
   } else {
     if (plan && plan.sira.length) {
@@ -331,7 +334,9 @@ function panelCiz() {
         el('button', { className: 'ad', onclick: () => { acikDurak = acikDurak === d.id ? null : d.id; takipAyarla(false); harita && harita.easeTo({ center: [d.lon, d.lat], zoom: 17, padding: { top: 60, bottom: panelBoy(), left: 0, right: 0 } }); panelCiz(); } },
           el('b', { textContent: d.ad }), el('small', { textContent: [a ? mYaz(a.uzunluk) : '', d.alt].filter(Boolean).join(', ') }), NOT[d.kesin] ? el('em', { textContent: NOT[d.kesin] + '. Sürükleyip düzeltebilirsin.' }) : null),
         el('button', { className: 'sil', 'aria-label': d.ad + ' durağını sil', innerHTML: '<svg width="22" height="22" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>', onclick: () => durakSil(d) }),
-        acikDurak === d.id && i !== 1 ? el('button', { className: 'once', textContent: 'Önce buna git', onclick: () => { ilkId = d.id; acikDurak = null; planla(); } }) : null);
+        acikDurak === d.id || (!d.dukkan && !(d.q && d.q.no) && d.kesin === 'sokakadi') ? el('div', { className: 'once' },
+          d.dukkan ? null : el('button', { textContent: d.q && d.q.no ? 'Bina no değiştir' : 'Bina no gir', onclick: () => duragaBinaNo(d) }),
+          acikDurak === d.id && i !== 1 ? el('button', { textContent: 'Önce buna git', onclick: () => { ilkId = d.id; acikDurak = null; planla(); } }) : null) : null);
     })));
     c.push(el('button', { className: 'buyuk', textContent: 'Yola çık', onclick: yolaCik }));
   }
@@ -349,14 +354,52 @@ function durakEkle(a) {
 }
 function dukkanaDon() { if (!ayar.dukkan) return bildir('Önce Ayarlar’dan dükkanın yerini kaydet.'); durakEkle({ ...ayar.dukkan, ad: 'Dükkan', dukkan: true }); return planla(); }
 const im = q => `${q.sokak}|${q.tur}|${sade(q.no).replace(/[ /]/g, '')}|${q.mah}`;
+/* öğrenilen kapı numaraları aynı sokaktaki komşu numaraları bulmaya da yarar */
+const kapiBildir = l => motor('kapiEkle', { l: l.filter(x => x.q && x.q.sokak && x.q.no).map(x => [(x.q.sokak + ' ' + (x.q.tur || '')).trim(), x.q.no, x.lat, x.lon]) }).catch(() => {});
+function kapiyiKaydet(d, lat, lon) {
+  if (!d.q || !d.q.sokak || !d.q.no) return false;
+  const k = { ad: d.ad, alt: d.alt, lat, lon, q: d.q }; kayitli[im(d.q)] = k; yaz('kayitli', kayitli); kapiBildir([k]); return true;
+}
+/* teslim ederken kapıdaysan ve numara haritada yoksa, yerini öğren */
+function kapiyiOgren(d) {
+  if (!konum || d.dukkan || !['sokak', 'yakin'].includes(d.kesin) || konum.dogruluk > 25 || konum.hiz > 2 || !varildi && mesafe(konum.lat, konum.lon, d.lat, d.lon) > 120) return false;
+  return kapiyiKaydet(d, konum.lat, konum.lon);
+}
 function yeriDuzelt(d, lat, lon) {
   d.lat = lat; d.lon = lon; d.kesin = 'kayitli'; d.sokak = ''; kaydet();
-  if (d.q && d.q.sokak && d.q.no) { kayitli[im(d.q)] = { ad: d.ad, alt: d.alt, lat, lon, q: d.q }; yaz('kayitli', kayitli); bildir('Yeri düzeltildi. Bu adresi bir daha aynı yerde bulurum.'); }
+  if (kapiyiKaydet(d, lat, lon)) bildir('Yeri düzeltildi. Bu adresi bir daha aynı yerde bulurum.');
   planla();
+}
+
+/* bina numarası penceresi: listedeki durağa ya da haritada basılan yere */
+let binaIs = null;
+function binaAc(baslik, alt, no, dugme, is) {
+  $('#binaBaslik').textContent = baslik; $('#binaAlt').textContent = alt; $('#binaNo').value = no || ''; $('#binaTamam').textContent = dugme; binaIs = is; $('#binaSadece').hidden = true;
+  $('#bina').showModal(); $('#binaNo').focus();
+}
+$('#binaForm').onsubmit = e => { e.preventDefault(); const n = $('#binaNo').value.trim().toLocaleUpperCase('tr'); $('#bina').close(); binaIs && binaIs(n, false); };
+$('#binaSadece').onclick = () => { const n = $('#binaNo').value.trim().toLocaleUpperCase('tr'); if (!n) { $('#binaNo').focus(); return; } $('#bina').close(); binaIs && binaIs(n, true); };
+$('#binaKapat').onclick = () => $('#bina').close();
+$('#bina').onclick = e => { if (e.target === e.currentTarget) e.currentTarget.close(); };
+const noSuz = ad => ad.replace(/ No \S+$/, '');
+function duragaBinaNo(d) {
+  binaAc(noSuz(d.ad), d.alt, d.q && d.q.no, 'Kaydet', async n => {
+    if (!n) return; const r = await adresBul(`${noSuz(d.ad)} No ${n}${d.alt ? ', ' + d.alt : ''}`), y = r.l.find(x => mesafe(x.lat, x.lon, d.lat, d.lon) < 2500);
+    const q = { ...(d.q || {}), ...((y && y.q) || r.q || {}), no: n };
+    // iğne elle konmuşsa yeri değişmesin
+    if (y && !['pin', 'kayitli'].includes(d.kesin)) Object.assign(d, { lat: y.lat, lon: y.lon, sokak: y.sokak || d.sokak, kesin: y.kesin });
+    d.ad = `${noSuz(d.ad)} No ${n}`; d.q = q; if (d.kesin === 'pin') d.kesin = 'kayitli'; if (d.kesin === 'kayitli') kapiyiKaydet(d, d.lat, d.lon); kaydet(); planla();
+  });
 }
 async function haritadanEkle(p) {
   if (navigator.vibrate) navigator.vibrate(40);
-  durakEkle({ ad: 'Haritadan seçilen yer', lat: p.lat, lon: p.lng, kesin: 'pin' }); await planla();
+  const s = await motor('yakinSokak', { lat: p.lat, lon: p.lng }).catch(() => null);
+  if (!s) { durakEkle({ ad: 'Haritadan seçilen yer', lat: p.lat, lon: p.lng, kesin: 'pin' }); return planla(); }
+  binaAc(s.ad, s.alt, '', 'Durak olarak ekle', (n, sadece) => {
+    const d = { ad: s.ad + (n ? ' No ' + n : ''), alt: s.alt, lat: p.lat, lon: p.lng, kesin: 'kayitli', q: { ...s.q, no: n } };
+    if (n) kapiyiKaydet(d, p.lat, p.lng); if (sadece) return bildir(`Kaydedildi: ${d.ad}`); durakEkle(d); planla();
+  });
+  $('#binaSadece').hidden = false;
 }
 
 /* ---------- adres bulma ---------- */
@@ -409,7 +452,7 @@ async function adresBul(metin) {
   const tek = []; for (const x of s) if (!tek.some(y => mesafe(x.lat, x.lon, y.lat, y.lon) < 60)) tek.push({ ...x, uzak: uz(x), q });
   const a = tek[0], b = tek[1];
   const emin = !!a && (!b || (a.puan != null && a.puan >= .8 && (b.puan == null || b.puan < a.puan - .06)));
-  return { l: tek.slice(0, 6), emin };
+  return { l: tek.slice(0, 6), emin, q };
 }
 
 /* yazılan ya da söylenen cümleyi uygula */
@@ -438,7 +481,7 @@ async function adresleriEkle(l, sesli) {
   }
   durumYaz(''); $('#metin').value = ''; $('#temizle').hidden = true; $('#metin').blur();
   if (eklenen) await planla();
-  if (yok.length) { bildir(`Bulunamadı: ${yok.join(' / ')}`); $('#metin').value = yok[0]; $('#temizle').hidden = false; }
+  if (yok.length) { bildir(`Bulunamadı: ${yok.join(' / ')}${navigator.onLine ? '' : '. İnternet yok, yalnız indirilen sokaklarda arandı.'}`); $('#metin').value = yok[0]; $('#temizle').hidden = false; }
   if (secimKuyrugu.length) { soyle('Birden fazla sonuç var. Doğru olanı seç.', sesli); secimGoster(); }
   else if (sesli || gidiyor) {
     if (yok.length) soyle((eklenen ? 'Bir adres bulunamadı. ' : '') + yok[0] + ' bulunamadı.', true);
@@ -496,7 +539,7 @@ function dinle() {
     if (bitti || e.error === 'aborted') return;
     if (e.error === 'not-allowed' && !matchMedia('(display-mode: standalone)').matches) { kapat(); return bildir('Mikrofon izni kapalı. Tarayıcı ayarlarından izin ver.'); }
     if (['not-allowed', 'service-not-allowed', 'audio-capture', 'language-not-supported'].includes(e.error)) return bozuk();
-    kapat(); bildir(e.error === 'network' ? 'Ses için internet gerekiyor.' : 'Ses duyulmadı. Tekrar dene.');
+    kapat(); if (e.error === 'network') return klavyeyleSoyle('Ses tanıma internet istiyor. Klavyedeki mikrofonu dene ya da yaz.'); bildir('Ses duyulmadı. Tekrar dene.');
   };
   t.onend = () => { if (bitti) return; if (son) { kapat(); komut(son, true); } else if (!duydu) { kapat(); bildir('Ses duyulmadı. Tekrar dene.', 'Klavyeyle söyle', () => klavyeyleSoyle()); } };
   $('#dinleKapat').onclick = () => { kapat(); try { t.abort(); } catch {} };
@@ -511,33 +554,23 @@ function ayarCiz() {
   for (const i of document.querySelectorAll('input[data-ayar]')) i.checked = !!ayar[i.dataset.ayar];
   $('#modAciklama').textContent = MOD[ayar.mod]; $('#tomtom').value = ayar.tomtom;
   $('#dukkanBilgi').textContent = ayar.dukkan ? 'Dükkan kayıtlı. Paketler bitince “Dükkana dön” çıkar.' : 'Kaydedersen paketler bitince tek dokunuşla dönersin.';
-  const n = Object.keys(kayitli).length; $('#kayitBilgi').textContent = n ? n + ' düzeltilmiş adres kayıtlı.' : 'Bir iğneyi sürükleyip düzelttiğinde o adres burada saklanır.'; $('#kayitSil').hidden = !n;
+  const n = Object.keys(kayitli).length; $('#kayitBilgi').textContent = n ? n + ' bina numarasının yeri kayıtlı.' : 'Kapıda “Teslim ettim” dediğinde, iğneyi düzelttiğinde ya da haritaya uzun basıp numara girdiğinde burada saklanır.'; $('#kayitSil').hidden = !n;
 }
 function ayarDegis(k, v) { ayar[k] = v; yaz('ayar', ayar); ayarCiz(); if (k === 'tema') temaUygula(); if (['mod', 'otoyolsuz', 'sira'].includes(k) && duraklar.length) planla(); }
 for (const g of document.querySelectorAll('.secim')) g.onclick = e => { const b = e.target.closest('button'); if (b) ayarDegis(g.dataset.ayar, b.dataset.d); };
 for (const i of document.querySelectorAll('input[data-ayar]')) i.onchange = () => ayarDegis(i.dataset.ayar, i.checked);
 $('#tomtom').onchange = e => ayarDegis('tomtom', e.target.value.trim());
-$('#ayarAc').onclick = () => { ayarCiz(); indirBilgisi(); $('#ayarlar').showModal(); };
+$('#ayarAc').onclick = () => { ayarCiz(); paketCiz(); $('#ayarlar').showModal(); };
 $('#ayarKapat').onclick = () => $('#ayarlar').close();
 $('#ayarlar').onclick = e => { if (e.target === e.currentTarget) e.currentTarget.close(); };
 $('#dukkanKur').onclick = () => { if (!konum) { $('#dukkanBilgi').textContent = 'Konum henüz bulunamadı.'; return; } ayarDegis('dukkan', { lat: konum.lat, lon: konum.lon }); panelCiz(); };
 $('#kayitSil').onclick = () => { for (const k in kayitli) delete kayitli[k]; yaz('kayitli', kayitli); ayarCiz(); };
-$('#indir').onclick = async () => {
-  const m = konum || ayar.dukkan; if (!m) { $('#indirBilgi').textContent = 'Konum henüz bulunamadı.'; return; }
-  const d = await motor('durum'); const eski = d.eski && Date.now() - d.eski > 7 * 864e5;
-  const r = await motor('cevre', { lat: m.lat, lon: m.lon, yaricap: 5, yenile: !!eski });
-  $('#indirBilgi').textContent = r.eksik ? 'İndirme başladı. Uygulama açık kalsın.' : 'Çevrendeki sokaklar zaten telefonda ve güncel.';
-};
-async function indirBilgisi() {
-  const d = await motor('durum').catch(() => null); if (!d) return;
-  $('#indirBilgi').textContent = d.adet ? `Yaklaşık ${d.adet * 15} km² telefonda. En eskisi ${new Date(d.eski).toLocaleDateString('tr-TR')} tarihli.` : 'Henüz sokak indirilmedi. İnince rota internetsiz de hesaplanır.';
-}
 $('#ortala').onclick = () => { takipAyarla(true); if (!konum) { gpsBaslat(); durumYaz('GPS aranıyor…'); } else { if (!gidiyor && harita) harita.easeTo({ center: [konum.lon, konum.lat], zoom: 16.5, bearing: 0, pitch: 0 }); benCiz(); } };
 $('#hepsi').onclick = hepsiniGoster;
 
 /* ---------- açılış ---------- */
-haritaKur(); panelCiz(); gpsBaslat();
-if (oku('surum', 0) !== 1) { yaz('surum', 1); yaz('sesBozuk', false); }
+haritaKur(); panelCiz(); gpsBaslat(); kapiBildir(Object.values(kayitli));
+if (oku('surum', 0) !== 2) { yaz('surum', 2); yaz('sesBozuk', false); }
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 // başka program adres gönderebilir: .../?adres=Lale Sokak 12&adres=Gül Sokak 5

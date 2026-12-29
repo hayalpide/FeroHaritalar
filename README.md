@@ -13,7 +13,7 @@ Motorla paket dağıtımı için, ara sokaklardan en kısa yolu bulan harita. Te
 ## Sesli komutlar
 
 - "Adres ekle, Lale Sokak 12" (peş peşe birden fazla adres söylenebilir)
-- "Yola çık", "Teslim edildi", "Tekrar", "Dükkana dön", "Bitir", "Hepsini sil"
+- "Yola çık", "Teslim ettim", "Tekrar", "Dükkana dön", "Bitir", "Hepsini sil"
 
 ## Dosyalar
 
@@ -22,6 +22,7 @@ Motorla paket dağıtımı için, ara sokaklardan en kısa yolu bulan harita. Te
 | `index.html` | Ekran ve görünüm |
 | `uygulama.js` | Konum, ses, duraklar, yolculuk |
 | `rota-motoru.js` | Sokakları indirme, en kısa yol algoritması, adres arama |
+| `cevrimdisi.js` | 5-30 km çevreyi internetsiz kullanım için indirme |
 | `sw.js` | İnternet zayıfken açılma |
 | `manifest.json`, `ikon-*.png` | Ana ekrana ekleme |
 

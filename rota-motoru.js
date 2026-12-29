@@ -8,8 +8,8 @@
 'use strict';
 
 const KARE = 0.04;                 // bir harita karesinin kenarı (derece, yaklaşık 4,4 x 3,4 km)
-const VERI_SURUMU = 1;
-const EN_FAZLA_KARE = 24;
+const EN_FAZLA_KARE = 24;           // bu kadar kareye kadar bütün sokaklar hesaba katılır
+const EN_FAZLA_TAM = 36;            // uzun yolda: yol boyunca bütün sokaklar, uzağında yalnız ana yollar
 const SUNUCULAR = [
   'https://overpass-api.de/api/interpreter',
   'https://overpass.private.coffee/api/interpreter',
@@ -227,23 +227,13 @@ const hucreNo = (la, lo) => Math.floor(la / HUCRE) * 200000 + Math.floor(lo / HU
 
 class Ag {
   constructor(kareler) {
-    const yollar = new Map(), engel = new Map(), yasaklar = [], alan = new Map();
-    this.kapi = new Map();
-    const kapiVar = new Set();
+    const yollar = new Map(), engel = new Map(), yasaklar = [], yasakVar = new Set();
     for (const k of kareler) {
       for (const y of k.yol) if (!yollar.has(y.id)) yollar.set(y.id, y);
       for (const [id, c] of k.engel) engel.set(id, c);
-      for (const y of k.yasak) yasaklar.push(y);
-      for (const a of k.alan) if (!alan.has(a.id)) alan.set(a.id, a);
-      for (const a of k.kapi) {
-        const im = a[0] + a[1] + a[2]; if (kapiVar.has(im)) continue; kapiVar.add(im);
-        if (!this.kapi.has(a[0])) this.kapi.set(a[0], []);
-        this.kapi.get(a[0]).push(a);
-      }
+      for (const y of k.yasak) { const im = y.f + '_' + y.v + '_' + y.t + y.tek; if (!yasakVar.has(im)) { yasakVar.add(im); yasaklar.push(y); } }
     }
     this.yollar = [...yollar.values()];
-    this.mahalleler = [...alan.values()].filter(a => a.sv === 8);
-    this.ilceler = [...alan.values()].filter(a => a.sv === 6);
 
     // kavşakları bul
     const say = new Map();
@@ -332,7 +322,6 @@ class Ag {
       }
     }
     this.g = new Float64Array(2 * E); this.onceki = new Int32Array(2 * E); this.damga = new Int32Array(2 * E); this.kapali = new Int32Array(2 * E); this.tur = 0;
-    this.dizin();
   }
 
   /* kenarın ucundan ~12 m içeri bakan yön */
@@ -519,78 +508,141 @@ class Ag {
     if (!s || h.some(x => !x)) return l.map(kus);
     return this.tara(s, h, bedel, a.yon).map((r, i) => r.g < Infinity ? r.g : kus(l[i]));
   }
+}
 
-  /* ---------- adres dizini ---------- */
-  bolge(la, lo, liste) {
-    for (const a of liste) {
-      if (la < a.k[0] || la > a.k[2] || lo < a.k[1] || lo > a.k[3]) continue;
-      const x = lo * 1e5, y = la * 1e5; let ic = false;
-      for (const p of a.p) for (let i = 0; i + 3 < p.length; i += 2) {
-        const y1 = p[i], x1 = p[i + 1], y2 = p[i + 2], x2 = p[i + 3];
-        if ((y1 > y) !== (y2 > y) && x < (x2 - x1) * (y - y1) / (y2 - y1) + x1) ic = !ic;
-      }
-      if (ic) return a;
+/* ---------- adres dizini ---------- */
+/* nokta hangi mahalle / ilçe sınırının içinde? */
+function bolge(la, lo, liste) {
+  for (const a of liste) {
+    if (la < a.k[0] || la > a.k[2] || lo < a.k[1] || lo > a.k[3]) continue;
+    const x = lo * 1e5, y = la * 1e5; let ic = false;
+    for (const p of a.p) for (let i = 0; i + 3 < p.length; i += 2) {
+      const y1 = p[i], x1 = p[i + 1], y2 = p[i + 2], x2 = p[i + 3];
+      if ((y1 > y) !== (y2 > y) && x < (x2 - x1) * (y - y1) / (y2 - y1) + x1) ic = !ic;
     }
-    return null;
+    if (ic) return a;
   }
-  dizin() {
-    const m = new Map();
-    for (const y of this.yollar) {
-      if (!y.n || y.b) continue;
-      const o = (y.d.length >> 1), la = y.g[2 * o] / 1e6, lo = y.g[2 * o + 1] / 1e6;
-      const mh = this.bolge(la, lo, this.mahalleler);
-      for (const ad0 of y.n.split(';')) {
-        const ad = ad0.trim(), k = sokakAnahtari(ad); if (!k) continue;
-        // sınırlar yoksa aynı adlı uzak sokaklar birbirine karışmasın
-        const im = k + '|' + (mh ? mh.id : Math.round(la / 0.012) + ',' + Math.round(lo / 0.015));
-        let s = m.get(im);
-        if (!s) {
-          const p = k.split(' '), t = ['sokak', 'cadde', 'bulvar', 'cikmaz'].includes(p[p.length - 1]) ? p.pop() : '';
-          m.set(im, s = { ad, k, oz: p.join(' '), tur: t, mh, n: [] });
-        }
-        for (let i = 0; i < y.d.length; i++) s.n.push([y.g[2 * i] / 1e6, y.g[2 * i + 1] / 1e6]);
+  return null;
+}
+
+/* bir kareden küçük adres listesi çıkarır: arama için bütün sokakları belleğe almaya gerek kalmaz */
+function dizinCikar(k) {
+  const mahalleler = k.alan.filter(a => a.sv === 8), ilceler = k.alan.filter(a => a.sv === 6);
+  const m = [], mNo = new Map(), s = new Map();
+  for (const y of k.yol) {
+    if (!y.n || y.b) continue;
+    const o = y.d.length >> 1, la = y.g[2 * o] / 1e6, lo = y.g[2 * o + 1] / 1e6;
+    const mh = bolge(la, lo, mahalleler), ic = bolge(la, lo, ilceler), mk = (mh ? mh.n : '') + '|' + (ic ? ic.n : '');
+    if (!mNo.has(mk)) { mNo.set(mk, m.length); m.push([mh ? mh.n : '', ic ? ic.n : '']); }
+    const n = []; let pa, po;
+    for (let i = 0; i < y.d.length; i++) {
+      const a = y.g[2 * i] / 1e6, b = y.g[2 * i + 1] / 1e6;
+      if (i === 0 || i === y.d.length - 1 || mesafe(pa, po, a, b) > 60) { n.push(a, b); pa = a; po = b; }
+    }
+    for (const ad0 of y.n.split(';')) {
+      const ad = ad0.trim(); if (!ad) continue;
+      const im = ad + '|' + mNo.get(mk); let x = s.get(im);
+      if (!x) s.set(im, x = [ad, mNo.get(mk), []]);
+      x[2].push(...n);
+    }
+  }
+  return { m, s: [...s.values()], kapi: k.kapi };
+}
+/* bir karenin yalnız ana yolları: uzun yolculukta ağın geri kalanını bağlar */
+const ANA = new Set(['motorway', 'trunk', 'primary', 'secondary', 'tertiary']);
+function anaCikar(k) {
+  const yol = k.yol.filter(y => ANA.has(y.t)), id = new Set(yol.map(y => y.id)), d = new Set(yol.flatMap(y => y.d));
+  return { yol, yasak: k.yasak.filter(y => id.has(y.f) && id.has(y.t)), engel: k.engel.filter(e => d.has(e[0])) };
+}
+
+class Dizin {
+  constructor() { this.adlar = new Map(); this.kapi = new Map(); this.kapiVar = new Set(); this.mah = new Map(); this.ilce = new Set(); this.boy = 0; }
+  ekle(r) {
+    const ml = r.m.map(([n, ilce]) => {
+      const im = n + '|' + ilce; let x = this.mah.get(im);
+      if (!x) { this.mah.set(im, x = { n, ilce, mk: sade(n).replace(/ mahallesi$/, ''), ik: sade(ilce) }); if (x.ik) this.ilce.add(x.ik); }
+      return x;
+    });
+    for (const [ad, mi, n] of r.s) {
+      const mh = ml[mi], k = sokakAnahtari(ad); if (!k) continue;
+      let a = this.adlar.get(k);
+      if (!a) {
+        const p = k.split(' '), t = p.length > 1 && ['sokak', 'cadde', 'bulvar', 'cikmaz'].includes(p[p.length - 1]) ? p.pop() : '';
+        this.adlar.set(k, a = { k, oz: p.join(' '), tur: t, y: new Map() });
+      }
+      // mahalle sınırı yoksa aynı adlı uzak sokaklar birbirine karışmasın
+      const im = mh.mk ? mh.mk + '|' + mh.ik : Math.round(n[0] / 0.012) + ',' + Math.round(n[1] / 0.015);
+      const s = a.y.get(im); if (s) { if (s.n.length < 400) s.n = s.n.concat(n); s.lat = undefined; if (!s.mh.ik && mh.ik) s.mh = mh; } else { a.y.set(im, { ad, k, a, mh, n }); this.boy++; }
+    }
+    for (const x of r.kapi) {
+      const im = x[0] + x[1] + x[2]; if (this.kapiVar.has(im)) continue; this.kapiVar.add(im);
+      if (!this.kapi.has(x[0])) this.kapi.set(x[0], []);
+      this.kapi.get(x[0]).push(x);
+    }
+  }
+  yakinSokak(lat, lon) {
+    let en = 90, y = null;
+    for (const a of this.adlar.values()) for (const s of a.y.values()) {
+      if (Math.abs(s.n[0] - lat) > .03 || Math.abs(s.n[1] - lon) > .04) continue;
+      for (let i = 0; i + 3 < s.n.length; i += 2) {
+        const p = s.n, L = mesafe(p[i], p[i + 1], p[i + 2], p[i + 3]); if (L > 400) continue;   // iki ayrı parçanın arası
+        const kx = Math.cos(lat * RAD), vx = (p[i + 3] - p[i + 1]) * kx, vy = p[i + 2] - p[i], q = vx * vx + vy * vy;
+        const t = q ? Math.max(0, Math.min(1, ((lon - p[i + 1]) * kx * vx + (lat - p[i]) * vy) / q)) : 0;
+        const d = mesafe(lat, lon, p[i] + (p[i + 2] - p[i]) * t, p[i + 1] + (p[i + 3] - p[i + 1]) * t); if (d < en) { en = d; y = s; }
       }
     }
-    this.sokaklar = [...m.values()];
-    for (const s of this.sokaklar) {
-      let la = 0, lo = 0; for (const p of s.n) { la += p[0]; lo += p[1]; } la /= s.n.length; lo /= s.n.length;
-      let en = Infinity; for (const p of s.n) { const d = mesafe(la, lo, p[0], p[1]); if (d < en) { en = d; s.lat = p[0]; s.lon = p[1]; } }
-      const ic = this.bolge(s.lat, s.lon, this.ilceler);
-      s.ilce = ic ? ic.n : ''; s.mah = s.mh ? s.mh.n : ''; s.mk = sade(s.mah).replace(/ mahallesi$/, ''); delete s.mh;
-    }
+    return y && { ad: y.ad, alt: [y.mh.n, y.mh.ilce].filter(Boolean).join(', '), q: { sokak: y.a.oz, tur: y.a.tur, no: '', mah: y.mh.mk, kalan: '' } };
+  }
+  /* sokağın ortasına en yakın kendi noktası */
+  orta(s) {
+    if (s.lat !== undefined) return;
+    const n = s.n; let la = 0, lo = 0; for (let i = 0; i < n.length; i += 2) { la += n[i]; lo += n[i + 1]; } la /= n.length / 2; lo /= n.length / 2;
+    let en = Infinity; for (let i = 0; i < n.length; i += 2) { const d = mesafe(la, lo, n[i], n[i + 1]); if (d < en) { en = d; s.lat = n[i]; s.lon = n[i + 1]; } }
   }
   ara(metin, merkez, adet = 6) {
     const q = adresCoz(metin); if (q.sokak.replace(/ /g, '').length < 2 && !/^\d+$/.test(q.sokak)) return { q, l: [] };
-    const l = [];
     const ek = ' ' + q.kalan + ' ';
-    for (const s of this.sokaklar) {
-      let p = benzer(q.sokak, s.oz);
-      let mahBulundu = q.mah;
-      if (p < 0.7 && !q.mah && q.sokak.includes(' ')) {
-        // "Siyavuşpaşa Lale Sokak": mahalle kelimesi söylenmemiş
-        const mk = s.mk && q.sokak.startsWith(s.mk + ' ') ? s.mk : '';
-        const ik = sade(s.ilce); const ikk = !mk && ik && q.sokak.startsWith(ik + ' ') ? ik : '';
-        if (mk || ikk) { p = benzer(q.sokak.slice((mk || ikk).length + 1), s.oz); mahBulundu = mk; }
-      }
-      if (p < 0.7) continue;
-      if (q.tur && s.tur && q.tur !== s.tur && !(q.tur === 'sokak' && s.tur === 'cikmaz')) p -= 0.15;
-      if (mahBulundu && s.mk) p += benzer(mahBulundu, s.mk) > 0.78 ? 0.25 : -0.3;
-      else if (s.mk && ek.includes(' ' + s.mk + ' ')) p += 0.2;
-      if (s.ilce && ek.includes(' ' + sade(s.ilce) + ' ')) p += 0.08;
-      const m = merkez ? mesafe(merkez.lat, merkez.lon, s.lat, s.lon) : 0;
-      p -= Math.min(0.15, m / 1000 * 0.012);
-      if (p < 0.66) continue;
-      l.push({ s, p, m });
+    let ilceQ = ''; for (const i of this.ilce) if (ek.includes(' ' + i + ' ')) ilceQ = i;
+    // "Siyavuşpaşa Lale Sokak", "Lale Esenyurt": mahalle ya da ilçe, türü söylenmeden sokağa yapışmış
+    const bicim = [{ s: q.sokak, mah: q.mah, ilce: ilceQ }];
+    if (q.sokak.includes(' ')) {
+      const ayir = (x, alan) => {
+        if (!x) return;
+        if (q.sokak.startsWith(x + ' ')) bicim.push({ s: q.sokak.slice(x.length + 1), mah: q.mah, ilce: ilceQ, [alan]: x });
+        if (!q.tur && q.sokak.endsWith(' ' + x)) bicim.push({ s: q.sokak.slice(0, -x.length - 1), mah: q.mah, ilce: ilceQ, [alan]: x });
+      };
+      if (!q.mah) for (const x of new Set([...this.mah.values()].map(v => v.mk))) ayir(x, 'mah');
+      if (!ilceQ) for (const x of this.ilce) ayir(x, 'ilce');
     }
-    l.sort((a, b) => b.p - a.p);
-    return { q, l: l.slice(0, adet).map(x => this.kapiBul(x, q.no)) };
+    const l = [];
+    for (const a of this.adlar.values()) {
+      for (let b = 0; b < bicim.length; b++) {
+        const f = bicim[b]; let p0 = benzer(f.s, a.oz); if (p0 < 0.7) continue;
+        if (q.tur && a.tur && q.tur !== a.tur && !(q.tur === 'sokak' && a.tur === 'cikmaz')) p0 -= 0.15;
+        for (const s of a.y.values()) {
+          let p = p0; const mk = s.mh.mk, ik = s.mh.ik;
+          if (b && (f.mah !== q.mah && f.mah !== mk || f.ilce !== ilceQ && f.ilce !== ik)) continue;
+          if (f.mah && mk) p += benzer(f.mah, mk) > 0.78 ? 0.25 : -0.3;
+          else if (mk && ek.includes(' ' + mk + ' ')) p += 0.2;
+          if (f.ilce && ik) p += f.ilce === ik ? 0.2 : -0.3;
+          if (p < 0.66) continue;
+          this.orta(s);
+          const m = merkez ? mesafe(merkez.lat, merkez.lon, s.lat, s.lon) : 0;
+          p -= Math.min(0.15, m / 1000 * 0.012);
+          if (p >= 0.66) l.push({ s, p, m });
+        }
+      }
+    }
+    l.sort((a, b) => b.p - a.p || a.m - b.m);
+    const gor = new Set(), t = []; for (const x of l) { if (gor.has(x.s)) continue; gor.add(x.s); t.push(x); if (t.length === adet) break; }
+    return { q, l: t.map(x => this.kapiBul(x, q.no)) };
   }
   kapiBul({ s, p, m }, no) {
-    const r = { ad: s.ad + (no ? ' No ' + no : ''), alt: [s.mah, s.ilce].filter(Boolean).join(', '), lat: s.lat, lon: s.lon, sokak: s.k, puan: p, uzak: m, kesin: no ? 'sokak' : 'sokakadi' };
+    const r = { ad: s.ad + (no ? ' No ' + no : ''), alt: [s.mh.n, s.mh.ilce].filter(Boolean).join(', '), lat: s.lat, lon: s.lon, sokak: s.k, puan: p, uzak: m, kesin: no ? 'sokak' : 'sokakadi' };
     if (!no) return r;
     const n = parseInt(no, 10), tam = sade(no).replace(/[ /]/g, ''); let en = null;
     for (const k of this.kapi.get(s.k) || []) {
-      let d = Infinity; for (const x of s.n) d = Math.min(d, mesafe(k[2], k[3], x[0], x[1]));
+      let d = Infinity; for (let i = 0; i < s.n.length; i += 2) d = Math.min(d, mesafe(k[2], k[3], s.n[i], s.n[i + 1]));
       if (d > 120) continue;
       const kn = parseInt(k[1], 10); if (!Number.isFinite(kn)) continue;
       const f = sade(k[1]).replace(/[ /]/g, '') === tam ? 0 : kn === n ? 0.5 : Math.abs(kn - n) + ((kn - n) % 2 ? 1 : 0);
@@ -637,46 +689,94 @@ function kutuKareleri(s, w, n, e) {
   for (let i = Math.floor(s / KARE); i <= Math.floor(n / KARE); i++) for (let j = Math.floor(w / KARE); j <= Math.floor(e / KARE); j++) l.push([i, j]);
   return l;
 }
+const kareUzakligi = (i, j, la, lo) => mesafe(la, lo, Math.max(i * KARE, Math.min((i + 1) * KARE, la)), Math.max(j * KARE, Math.min((j + 1) * KARE, lo)));
+/* noktanın çevresindeki dairenin değdiği kareler, yakından uzağa */
+function daireKareleri(lat, lon, km) {
+  const dl = km / 111.2, dn = dl / Math.cos(lat * RAD), f = ([i, j]) => kareUzakligi(i, j, lat, lon);
+  return kutuKareleri(lat - dl, lon - dn, lat + dl, lon + dn).filter(x => f(x) <= km * 1000).sort((a, b) => f(a) - f(b));
+}
+/* tam: bütün sokakları gereken kareler. ana: yalnız ana yolları işe yarayacak kareler */
 function gerekenKareler(noktalar, pay = 0.007) {
-  let s = 90, w = 180, n = -90, e = -180;
-  for (const p of noktalar) { s = Math.min(s, p.lat); n = Math.max(n, p.lat); w = Math.min(w, p.lon); e = Math.max(e, p.lon); }
-  return kutuKareleri(s - pay, w - pay, n + pay, e + pay);
+  const kutu = p => { let s = 90, w = 180, n = -90, e = -180; for (const x of noktalar) { s = Math.min(s, x.lat); n = Math.max(n, x.lat); w = Math.min(w, x.lon); e = Math.max(e, x.lon); } return kutuKareleri(s - p, w - p, n + p, e + p); };
+  const dis = kutu(0.05); let tam = kutu(pay);
+  if (tam.length > EN_FAZLA_KARE) {
+    // önce en yakın sırasıyla gidilecek hatlar
+    const hat = [], kalan = noktalar.slice(1); let yer = noktalar[0];
+    while (kalan.length) { let e = 0; kalan.forEach((x, i) => { if (mesafe(yer.lat, yer.lon, x.lat, x.lon) < mesafe(yer.lat, yer.lon, kalan[e].lat, kalan[e].lon)) e = i; }); const y = kalan.splice(e, 1)[0]; hat.push([yer, y]); yer = y; }
+    for (const gen of [2200, 1200, 500, 60]) {
+      const m = new Map();
+      for (const [a, b] of hat) {
+        const n = Math.max(1, Math.ceil(mesafe(a.lat, a.lon, b.lat, b.lon) / 700));
+        for (let i = 0; i <= n; i++) for (const k of daireKareleri(a.lat + (b.lat - a.lat) * i / n, a.lon + (b.lon - a.lon) * i / n, gen / 1000)) m.set(kareAdi(...k), k);
+      }
+      tam = [...m.values()]; if (tam.length <= EN_FAZLA_TAM) break;
+    }
+  }
+  const t = new Set(tam.map(k => kareAdi(...k)));
+  return { tam, ana: dis.length <= 400 ? dis.filter(k => !t.has(kareAdi(...k))) : [] };
 }
 function sorgu(i, j) {
   const k = `(${(i * KARE).toFixed(4)},${(j * KARE).toFixed(4)},${((i + 1) * KARE).toFixed(4)},${((j + 1) * KARE).toFixed(4)})`;
+  const orta = `${((i + .5) * KARE).toFixed(4)},${((j + .5) * KARE).toFixed(4)}`;
   return '[out:json][timeout:50];' +
     `way["highway"~"^((motorway|trunk|primary|secondary|tertiary)(_link)?|unclassified|residential|living_street|service|track|road|pedestrian)$"]${k};out body geom qt;` +
     `rel["type"="restriction"]${k};out body qt;` +
     `node["barrier"]${k};out body qt;` +
     `nwr["addr:housenumber"]["addr:street"]${k};out tags center qt;` +
-    `rel["boundary"="administrative"]["admin_level"~"^[68]$"]${k};out geom qt;`;
+    `is_in(${orta})->.a;(rel["boundary"="administrative"]["admin_level"~"^[68]$"]${k};rel(pivot.a)["boundary"="administrative"]["admin_level"~"^[68]$"];);out geom qt;`;
 }
 
-if (typeof module !== 'undefined') module.exports = { Ag, adresCoz, sokakAnahtari, sade, kareyiKucult, sirala, mesafe, sorgu, gerekenKareler, YOL };
+if (typeof module !== 'undefined') module.exports = { Ag, Dizin, dizinCikar, anaCikar, daireKareleri, KARE, adresCoz, sokakAnahtari, sade, kareyiKucult, sirala, mesafe, sorgu, gerekenKareler, YOL };
 
 /* ---------- işçi (worker) kısmı ---------- */
 if (typeof WorkerGlobalScope !== 'undefined' && self instanceof WorkerGlobalScope) {
-  const bellek = new Map();      // kare -> veri
+  const kayit = new Map();       // telefonda duran kareler: ad -> indirilme zamanı
+  const bellek = new Map();      // yalnız kayıt yeri yoksa (gizli sekme) karelerin kendisi
   const indirilen = new Map();   // süren indirmeler
-  let ag = null, agSurum = 0, veriSurum = 0;
+  const dizin = new Dizin();
+  let ag = null, agKare = new Set(), paketNo = 0;
 
+  const DEPO = ['tam', 'ana', 'dizin'];
   const db = new Promise(ok => {
     try {
-      const r = indexedDB.open('feroharitalar', 1);
-      r.onupgradeneeded = () => r.result.createObjectStore('kareler');
-      r.onsuccess = () => ok(r.result); r.onerror = () => ok(null);
+      const r = indexedDB.open('feroharitalar', 2);
+      r.onupgradeneeded = () => { const d = r.result; for (const x of [...d.objectStoreNames]) d.deleteObjectStore(x); for (const x of DEPO) d.createObjectStore(x); };
+      r.onsuccess = () => ok(r.result); r.onerror = r.onblocked = () => ok(null);
     } catch { ok(null); }
   });
-  const dbOku = async k => { const d = await db; if (!d) return null; return new Promise(ok => { const r = d.transaction('kareler').objectStore('kareler').get(k); r.onsuccess = () => ok(r.result || null); r.onerror = () => ok(null); }); };
-  const dbYaz = async (k, v) => { const d = await db; if (!d) return; return new Promise(ok => { const t = d.transaction('kareler', 'readwrite'); t.objectStore('kareler').put(v, k); t.oncomplete = ok; t.onerror = t.onabort = ok; }); };
+  /* açılışta adres listesini belleğe al */
+  const hazir = (async () => {
+    const d = await db; if (!d) return;
+    await new Promise(ok => {
+      const r = d.transaction('dizin').objectStore('dizin').openCursor();
+      r.onsuccess = () => { const c = r.result; if (!c) return ok(); kayit.set(c.key, c.value.z); dizin.ekle(c.value); c.continue(); };
+      r.onerror = ok;
+    });
+  })();
+  async function oku(depo, l) {
+    const d = await db; if (!d) return l.map(k => bellek.get(k)).filter(Boolean);
+    return new Promise((ok, no) => {
+      const t = d.transaction(depo), s = t.objectStore(depo), c = [];
+      for (const k of l) { const r = s.get(k); r.onsuccess = () => { if (r.result) c.push(r.result); }; }
+      t.oncomplete = () => ok(c); t.onerror = t.onabort = () => no(new Error('okunamadı'));
+    });
+  }
+  async function sakla(k, v) {
+    const z = Date.now(), dz = { ...dizinCikar(v), z }, d = await db, tam = { yol: v.yol, yasak: v.yasak, engel: v.engel };
+    if (!d) bellek.set(k, tam);
+    else await new Promise((ok, no) => {
+      let t; try { t = d.transaction(DEPO, 'readwrite'); t.objectStore('tam').put(tam, k); t.objectStore('ana').put(anaCikar(v), k); t.objectStore('dizin').put(dz, k); } catch (e) { return no(new Error('yer')); }
+      t.oncomplete = ok; t.onerror = t.onabort = () => no(new Error('yer'));
+    });
+    kayit.set(k, z); dizin.ekle(dz); if (agKare.has(k)) ag = null;
+  }
 
   const bekle = ms => new Promise(r => setTimeout(r, ms));
   let sunucu = 0, kuyruk = Promise.resolve();
-
   async function cek(i, j) {
     let hata;
     for (let d = 0; d < SUNUCULAR.length * 2; d++) {
-      const u = SUNUCULAR[(sunucu + d) % SUNUCULAR.length], k = new AbortController(), z = setTimeout(() => k.abort(), 45000);
+      const u = SUNUCULAR[(sunucu + d) % SUNUCULAR.length], k = new AbortController(), z = setTimeout(() => k.abort(), 60000);
       try {
         const c = await fetch(u, { method: 'POST', body: new URLSearchParams({ data: sorgu(i, j) }), signal: k.signal });
         const y = await c.text();
@@ -685,88 +785,102 @@ if (typeof WorkerGlobalScope !== 'undefined' && self instanceof WorkerGlobalScop
         if (/error/i.test(json.remark || '')) throw new Error(json.remark);
         sunucu = (sunucu + d) % SUNUCULAR.length;
         return kareyiKucult(json);
-      } catch (e) { hata = e; if (!navigator.onLine) break; if (d >= SUNUCULAR.length - 1) await bekle(4000); }
+      } catch (e) { hata = e; if (!navigator.onLine) break; if (d >= SUNUCULAR.length - 1) await bekle(5000); }
       finally { clearTimeout(z); }
     }
     throw hata || new Error('indirilemedi');
   }
-  async function saklidan(l) {
-    const eksik = [];
-    for (const [i, j] of l) {
-      const k = kareAdi(i, j); if (bellek.has(k)) continue;
-      const v = await dbOku(k);
-      if (v && v.s === VERI_SURUMU) { bellek.set(k, v); veriSurum++; } else eksik.push([i, j]);
-    }
-    return eksik;
-  }
-  function indir(i, j, yenile) {
+  /* sunucuyu yormamak için kareler tek tek indirilir */
+  function indir(i, j, eskiyse = 0) {
     const k = kareAdi(i, j);
     if (indirilen.has(k)) return indirilen.get(k);
-    const p = (kuyruk = kuyruk.catch(() => {}).then(async () => {
-      if (!yenile && bellek.has(k)) return;
-      const v = await cek(i, j); v.s = VERI_SURUMU; v.z = Date.now();
-      bellek.set(k, v); veriSurum++; await dbYaz(k, v);
-    })).finally(() => indirilen.delete(k));
+    const p = (kuyruk = kuyruk.catch(() => {}).then(async () => { if (!(kayit.get(k) > eskiyse)) await sakla(k, await cek(i, j)); })).finally(() => indirilen.delete(k));
     indirilen.set(k, p); return p;
   }
-  function agiKur() {
-    if (!ag || agSurum !== veriSurum) { ag = new Ag([...bellek.values()]); agSurum = veriSurum; }
-    return ag;
-  }
-  const uzaklikla = (l, m) => l.slice().sort((a, b) => {
-    const f = x => mesafe(m.lat, m.lon, (x[0] + .5) * KARE, (x[1] + .5) * KARE); return f(a) - f(b);
-  });
-  async function hepsiniIndir(l, m, yenile) {
-    let biten = 0, hata = 0; const s = uzaklikla(l, m);
-    postMessage({ olay: 'indirme', biten, toplam: s.length });
-    for (const [i, j] of s) {
-      try { await indir(i, j, yenile); biten++; } catch { hata++; if (!navigator.onLine) { hata = s.length - biten; break; } }
-      postMessage({ olay: 'indirme', biten, hata, toplam: s.length });
+  const eksikler = (l, eskiyse = 0) => l.filter(([i, j]) => !(kayit.get(kareAdi(i, j)) > eskiyse));
+  async function hepsiniIndir(l) {
+    let biten = 0, hata = 0;
+    postMessage({ olay: 'indirme', biten, toplam: l.length });
+    for (const [i, j] of l) {
+      try { await indir(i, j); biten++; } catch { hata++; if (!navigator.onLine) { hata = l.length - biten; break; } }
+      postMessage({ olay: 'indirme', biten, hata, toplam: l.length });
     }
-    postMessage({ olay: 'indirmeBitti', biten, hata, toplam: s.length });
+    postMessage({ olay: 'indirmeBitti', biten, hata, toplam: l.length });
+  }
+  async function agiKur({ tam, ana }) {
+    const t = tam.map(k => kareAdi(...k)).filter(k => kayit.has(k));
+    if (ag && t.every(k => agKare.has(k))) return ag;         // eldeki ağ zaten yetiyor
+    ag = null;
+    const a = ana.map(k => kareAdi(...k)).filter(k => kayit.has(k));
+    ag = new Ag([...await oku('tam', t), ...await oku('ana', a)]); agKare = new Set(t);
+    return ag;
   }
 
   const isler = {
-    /* çevredeki kareleri hazırla. yaricap km */
-    async cevre({ lat, lon, yaricap = 0, yenile = false }) {
-      const dl = yaricap / 111.2, dn = dl / Math.cos(lat * RAD), pay = yaricap ? 0 : 0.006;
-      const l = kutuKareleri(lat - dl - pay, lon - dn - pay, lat + dl + pay, lon + dn + pay);
-      const eksik = await saklidan(l); const al = yenile ? l : eksik;
-      if (bellek.size) agiKur();
-      if (al.length) hepsiniIndir(al, { lat, lon }, yenile);
-      return { toplam: l.length, eksik: al.length };
+    /* çevredeki sokakları hazırla. yaricap km */
+    async cevre({ lat, lon, yaricap = 1 }) {
+      const e = eksikler(daireKareleri(lat, lon, yaricap));
+      if (e.length && navigator.onLine) hepsiniIndir(e);
+      return { eksik: e.length };
     },
     async planla({ bas, duraklar, o }) {
-      const l = gerekenKareler([bas, ...duraklar]);
-      if (l.length > EN_FAZLA_KARE) return { uzak: true };
-      const eksik = await saklidan(l);
-      if (eksik.length) { hepsiniIndir(eksik, bas); return { eksik: eksik.length }; }
-      const a = agiKur(), ayak = [];
+      const l = gerekenKareler([bas, ...duraklar]), eksik = eksikler(l.tam);
+      if (eksik.length && navigator.onLine) {
+        if (l.tam.length > EN_FAZLA_KARE) return { uzak: true };
+        hepsiniIndir(eksik); return { eksik: eksik.length };
+      }
+      if (eksik.length === l.tam.length) return { eksik: eksik.length };
+      const a = await agiKur(l), ayak = [];
       // "Dükkana dön" gibi sona bırakılan duraklar sıralamaya girmez
       const on = [], son = []; duraklar.forEach((d, i) => (d.son ? son : on).push(i));
       const ilk = on.indexOf(o.ilk);
       const sira = sirala(a, bas, on.map(i => duraklar[i]), { ...o, ilk: ilk < 0 ? null : ilk }).map(i => on[i]).concat(son);
       let yer = bas;
-      for (const i of sira) { const r = a.rota(yer, duraklar[i], o); if (!r) return { yolYok: true }; ayak.push(r); yer = { lat: duraklar[i].lat, lon: duraklar[i].lon }; }
+      for (const i of sira) {
+        const h = duraklar[i], r = a.rota(yer, h, o), b = r && r.nokta[r.nokta.length - 1], s = r && r.nokta[0];
+        // sokağı inmemiş bir yere yarım yol gösterme
+        if (!r || eksik.length && (mesafe(b[1], b[0], h.lat, h.lon) > 400 || mesafe(s[1], s[0], yer.lat, yer.lon) > 400)) return { yolYok: true };
+        ayak.push(r); yer = { lat: h.lat, lon: h.lon };
+      }
       return { sira, ayak };
     },
-    async ara({ metin, merkez, adet }) {
-      if (merkez) await saklidan(kutuKareleri(merkez.lat - 0.02, merkez.lon - 0.03, merkez.lat + 0.02, merkez.lon + 0.03));
-      if (!bellek.size) return { q: adresCoz(metin), l: [] };
-      return agiKur().ara(metin, merkez, adet);
+    async ara({ metin, merkez, adet }) { return dizin.ara(metin, merkez, adet); },
+    async kapiEkle({ l }) { dizin.ekle({ m: [], s: [], kapi: l }); },
+    /* basılan noktaya en yakın adlı sokak */
+    async yakinSokak({ lat, lon }) { return dizin.yakinSokak(lat, lon); },
+    /* internetsiz kullanım için geniş indirme. yarım kalırsa kaldığı yerden sürer */
+    async paket({ lat, lon, km, eskiyse = 0 }) {
+      const no = ++paketNo, l = daireKareleri(lat, lon, km); let e = eksikler(l, eskiyse), hata = 0, ust = 0, neden = '';
+      const bildir = ek => postMessage({ olay: 'paket', biten: l.length - eksikler(l, eskiyse).length, toplam: l.length, ...ek });
+      bildir();
+      (async () => {
+        for (const [i, j] of e) {
+          if (no !== paketNo) return;
+          try { await indir(i, j, eskiyse); ust = 0; } catch (x) {
+            hata++; ust++;
+            if (x.message === 'yer') { neden = 'yer'; break; }
+            if (!navigator.onLine) { neden = 'internet'; break; }
+            if (ust >= 4) { neden = 'sunucu'; break; }
+          }
+          if (no !== paketNo) return;
+          bildir();
+        }
+        bildir({ bitti: true, hata, neden });
+      })();
+      return { toplam: l.length, eksik: e.length };
     },
-    async durum() {
-      const d = await db; if (!d) return { adet: 0 };
-      return new Promise(ok => {
-        const r = d.transaction('kareler').objectStore('kareler').openCursor(); let adet = 0, eski = 0;
-        r.onsuccess = () => { const c = r.result; if (c) { adet++; if (!eski || c.value.z < eski) eski = c.value.z; c.continue(); } else ok({ adet, eski }); };
-        r.onerror = () => ok({ adet, eski });
-      });
+    async paketDur() { paketNo++; },
+    async paketDurum({ lat, lon, km, eskiyse = 0 }) { const l = daireKareleri(lat, lon, km); return { toplam: l.length, biten: l.length - eksikler(l, eskiyse).length }; },
+    async durum() { return { adet: kayit.size, eski: kayit.size ? Math.min(...kayit.values()) : 0, sokak: dizin.boy }; },
+    async sil() {
+      paketNo++; const d = await db;
+      if (d) await new Promise(ok => { const t = d.transaction(DEPO, 'readwrite'); for (const x of DEPO) t.objectStore(x).clear(); t.oncomplete = t.onerror = t.onabort = ok; });
+      kayit.clear(); bellek.clear(); ag = null; agKare = new Set(); Object.assign(dizin, new Dizin());
     }
   };
   onmessage = async m => {
     const { id, is, veri } = m.data;
-    try { postMessage({ id, sonuc: await isler[is](veri || {}) }); }
+    try { await hazir; postMessage({ id, sonuc: await isler[is](veri || {}) }); }
     catch (e) { postMessage({ id, hata: String(e && e.message || e) }); }
   };
 }

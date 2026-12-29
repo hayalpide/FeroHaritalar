@@ -86,7 +86,8 @@ li.simdi .no{background:var(--tabela);color:#fff}
 #liste .ad small{display:block;color:var(--soluk);font-size:14px}
 #liste .ad em{display:block;font-style:normal;color:var(--uyari);font-size:14px}
 #liste .sil{width:48px;height:48px;display:grid;place-items:center;color:var(--soluk)}
-#liste .once{grid-column:2/4;justify-self:start;margin:8px 0 4px;padding:9px 14px;border-radius:10px;background:var(--alan);font-weight:600;font-size:15px}
+#liste .once{grid-column:2/4;display:flex;gap:8px;margin:8px 0 4px}
+#liste .once button{padding:0 14px;min-height:44px;border-radius:10px;background:var(--alan);font-weight:600;font-size:15px}
 .buyuk{display:flex;align-items:center;justify-content:center;width:100%;min-height:58px;border-radius:16px;font-size:19px;font-weight:700;background:var(--ana);color:var(--ana-yazi)}
 .buyuk.tamam{background:var(--tamam);color:#fff}
 .ikinci{background:var(--alan);color:var(--yazi)}
@@ -132,6 +133,10 @@ dialog::backdrop{background:rgba(0,0,0,.5)}
 .anahtar input:checked::after{left:24px}
 .ayar input[type=text]{width:100%;height:48px;border-radius:12px;border:1px solid var(--ince);background:var(--alan);padding:0 14px;font-size:16px}
 .ayar .buyuk{min-height:50px;font-size:16px;margin-top:10px}
+.duz{margin-top:8px;min-height:44px;color:var(--soluk);text-decoration:underline;font-size:15px}
+.ayar p:empty{display:none}
+progress{display:block;width:100%;height:10px;margin-top:14px;appearance:none;-webkit-appearance:none;border:0;border-radius:5px;background:var(--ince);overflow:hidden}
+progress::-webkit-progress-bar{background:var(--ince)} progress::-webkit-progress-value{background:var(--tamam)} progress::-moz-progress-bar{background:var(--tamam)}
 #bildirim{position:fixed;z-index:30;left:14px;right:14px;max-width:500px;margin:auto;bottom:calc(var(--panel) + 14px);background:var(--yazi);color:var(--zemin);border-radius:14px;padding:14px 18px;display:flex;align-items:center;justify-content:space-between;gap:14px;box-shadow:0 4px 20px rgba(0,0,0,.3)}
 #bildirim button{font-weight:700;text-decoration:underline;padding:6px;white-space:nowrap}
 @media (orientation:landscape) and (max-height:520px){
@@ -189,20 +194,32 @@ dialog::backdrop{background:rgba(0,0,0,.5)}
     <button class="buyuk ikinci" id="dukkanKur">Şu an bulunduğum yeri dükkan yap</button>
     <p id="dukkanBilgi"></p>
   </section>
-  <section><h3>Sokak haritası</h3>
-    <button class="buyuk ikinci" id="indir">Çevremdeki 5 km’yi telefona indir</button>
-    <p id="indirBilgi"></p>
+  <section><h3>İnternetsiz kullanım</h3>
+    <div class="secim" id="paketKm"><button data-km="5">5 km</button><button data-km="10">10 km</button><button data-km="20">20 km</button><button data-km="30">30 km</button></div>
+    <button class="buyuk" id="paketAna">30 km’yi telefona indir</button>
+    <progress id="paketCubuk" max="1" value="0" aria-label="İndirme" hidden></progress>
+    <p id="paketSayi"></p><p id="paketNot"></p>
+    <button class="duz" id="paketSil" hidden>İndirilenleri sil</button>
   </section>
   <section><h3>Kapı numarası anahtarı</h3>
     <input type="text" id="tomtom" placeholder="TomTom API anahtarı" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="TomTom API anahtarı">
     <p>İsteğe bağlı. Ücretsiz haritada kapı numaralarının çoğu yok. developer.tomtom.com adresinden alacağın anahtar, kapı numaralarını TomTom’a sorar. Anahtar sadece bu telefonda durur.</p>
   </section>
-  <section><button class="buyuk ikinci" id="kayitSil">Düzelttiğim adresleri unut</button><p id="kayitBilgi"></p></section>
+  <section><button class="buyuk ikinci" id="kayitSil">Kayıtlı bina numaralarını sil</button><p id="kayitBilgi"></p></section>
 </div></dialog>
+
+<dialog id="bina"><form class="ayar" id="binaForm">
+  <header><h2 id="binaBaslik"></h2><button type="button" id="binaKapat">Vazgeç</button></header>
+  <p id="binaAlt" style="margin-top:0"></p>
+  <input type="text" id="binaNo" inputmode="text" enterkeyhint="done" autocomplete="off" maxlength="8" placeholder="Bina no, örneğin 12 ya da 8/A" aria-label="Bina numarası" style="margin-top:14px;font-size:22px;height:58px">
+  <button class="buyuk" id="binaTamam">Kaydet</button>
+  <button type="button" class="buyuk ikinci" id="binaSadece" hidden>Durak ekleme, sadece numarayı kaydet</button>
+</form></dialog>
 
 <div id="bildirim" role="alert" hidden><span></span><button hidden></button></div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/maplibre-gl/4.7.1/maplibre-gl.js"></script>
 <script src="uygulama.js"></script>
+<script src="cevrimdisi.js"></script>
 </body>
 </html>
